@@ -132,6 +132,11 @@
                 <button class="filter-btn" data-filter="logos">Logo Design</button>
                 <button class="filter-btn" data-filter="flyers">Flyers & Promotion</button>
                 <button class="filter-btn" data-filter="print">Print & Stationery</button>
+                <button class="filter-btn" data-filter="artcovers">Art Covers</button>
+                <button class="btn btn-sm btn-primary portfolio-upload-trigger" id="openUploadModalBtn" type="button">
+                    <i class="fa-solid fa-cloud-arrow-up"></i>
+                    <span>Upload Work</span>
+                </button>
             </div>
 
             <!-- Portfolio Grid -->
@@ -433,6 +438,7 @@
                                     <option value="Logo">Custom Logo Design</option>
                                     <option value="Flyer">Flyer & Promotion</option>
                                     <option value="Print">Print & Packaging</option>
+                                    <option value="Art Covers">Art Covers</option>
                                     <option value="Multiple">Multiple Services / Other</option>
                                 </select>
                             </div>
@@ -490,9 +496,127 @@
         </div>
     </div>
 
+    <!-- Upload Work Modal -->
+    <div class="modal-overlay" id="uploadModal">
+        <div class="modal-wrapper upload-modal-wrapper">
+            <button class="modal-close" id="uploadModalCloseBtn" aria-label="Close upload modal"><i
+                    class="fa-solid fa-xmark"></i></button>
+            <div class="modal-content upload-modal-content">
+                <div class="upload-modal-header">
+                    <div>
+                        <span class="modal-header-tag">Portfolio Manager</span>
+                        <h2 class="modal-title upload-modal-title">Upload Design Works</h2>
+                    </div>
+                    <div class="upload-owner-bar" id="uploadOwnerBar" hidden>
+                        <span class="upload-owner-email" id="uploadOwnerEmail"></span>
+                        <button type="button" class="btn btn-sm btn-secondary" id="ownerSignOutBtn">Sign Out</button>
+                    </div>
+                </div>
+
+                <!-- Sign-in Gate -->
+                <div class="upload-auth-panel" id="uploadAuthPanel">
+                    <div class="upload-auth-icon"><i class="fa-solid fa-lock"></i></div>
+                    <h3 class="upload-auth-title">Owner Sign-In Required</h3>
+                    <p class="upload-auth-desc" id="uploadAuthDesc">
+                        Sign in with the portfolio owner Google account to upload or delete works. Visitors can still
+                        browse every published design freely.
+                    </p>
+                    <button type="button" class="btn btn-primary" id="googleSignInBtn">
+                        <i class="fa-brands fa-google"></i>
+                        <span>Continue with Google</span>
+                    </button>
+                </div>
+
+                <!-- Upload Form (Visible to verified owner) -->
+                <form class="contact-form upload-form" id="uploadWorkForm" hidden>
+                    <!-- Dropzone -->
+                    <div class="upload-dropzone" id="uploadDropzone">
+                        <input type="file" id="uploadFileInput" accept="image/jpeg,image/png,image/webp,image/gif"
+                            multiple hidden>
+                        <i class="fa-solid fa-images upload-dropzone-icon"></i>
+                        <p class="upload-dropzone-title">Drag & drop images here, or <span
+                                class="upload-browse-link">browse files</span></p>
+                        <p class="upload-dropzone-hint">Supports JPG, PNG, WebP (single or multiple files). Images are
+                            automatically optimized before saving.</p>
+                    </div>
+
+                    <!-- Preview Queue -->
+                    <div class="upload-preview-list" id="uploadPreviewList" hidden></div>
+
+                    <!-- Details -->
+                    <div class="form-row">
+                        <div class="form-group">
+                            <label for="uploadCategory" class="form-label">Category</label>
+                            <select id="uploadCategory" class="form-input" required>
+                                <option value="logos">Logo Design</option>
+                                <option value="flyers">Flyers & Promotion</option>
+                                <option value="print">Print & Stationery</option>
+                                <option value="artcovers">Art Covers</option>
+                                <option value="branding">Branding</option>
+                            </select>
+                        </div>
+                        <div class="form-group">
+                            <label for="uploadClient" class="form-label">Client / Brand Name</label>
+                            <input type="text" id="uploadClient" class="form-input" placeholder="e.g. Velora Autos"
+                                maxlength="100" required>
+                        </div>
+                    </div>
+
+                    <div class="form-row">
+                        <div class="form-group">
+                            <label for="uploadRole" class="form-label">Your Role</label>
+                            <input type="text" id="uploadRole" class="form-input"
+                                placeholder="e.g. Lead Brand Designer" maxlength="80" value="Graphic Designer" required>
+                        </div>
+                        <div class="form-group">
+                            <label for="uploadTimeline" class="form-label">Timeline</label>
+                            <input type="text" id="uploadTimeline" class="form-input" placeholder="e.g. 1 Week"
+                                maxlength="40" value="1 Week" required>
+                        </div>
+                    </div>
+
+                    <div class="form-row">
+                        <div class="form-group">
+                            <label for="uploadDeliverables" class="form-label">Deliverables</label>
+                            <input type="text" id="uploadDeliverables" class="form-input"
+                                placeholder="e.g. Vector Logo, Color Guide" maxlength="160" required>
+                        </div>
+                        <div class="form-group upload-checkbox-group">
+                            <label class="upload-checkbox-label" for="uploadBranding">
+                                <input type="checkbox" id="uploadBranding">
+                                <span>Also feature under Branding filter</span>
+                            </label>
+                        </div>
+                    </div>
+
+                    <div class="form-group">
+                        <label for="uploadDescription" class="form-label">Project Overview (optional)</label>
+                        <textarea id="uploadDescription" class="form-input form-textarea upload-textarea"
+                            placeholder="Leave blank to use a tailored summary automatically..."
+                            maxlength="1000"></textarea>
+                    </div>
+
+                    <div class="upload-progress-wrap" id="uploadProgressWrap" hidden>
+                        <div class="upload-progress-bar">
+                            <div class="upload-progress-fill" id="uploadProgressFill"></div>
+                        </div>
+                        <span class="upload-progress-text" id="uploadProgressText">Preparing images...</span>
+                    </div>
+
+                    <button type="submit" class="btn btn-primary btn-block" id="uploadSubmitBtn">
+                        <span>Upload to Portfolio</span>
+                        <i class="fa-solid fa-cloud-arrow-up btn-icon"></i>
+                    </button>
+                </form>
+            </div>
+        </div>
+    </div>
+
     <!-- Toast Notification for Form Submit -->
     <div class="toast-container" id="toastContainer"></div>
 
+    <!-- Firebase Cloud Integration -->
+    <script type="module" src="firebase-client.js"></script>
     <!-- Script File -->
     <script src="script.js"></script>
 </body>
