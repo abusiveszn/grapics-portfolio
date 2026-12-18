@@ -1,0 +1,48 @@
+import express from 'express';
+import fs from 'fs';
+import path from 'path';
+import { fileURLToPath } from 'url';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+const app = express();
+const PORT = Number(process.env.PORT) || 3000;
+const HOST = '0.0.0.0';
+
+const IMAGE_EXTENSIONS = new Set(['.jpg', '.jpeg', '.png', '.webp', '.gif']);
+
+function listAssetImages(dir, baseDir) {
+  const results = [];
+  if (!fs.existsSync(dir)) return results;
+
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const fullPath = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      results.push(...listAssetImages(fullPath, baseDir));
+    } else if (IMAGE_EXTENSIONS.has(path.extname(entry.name).toLowerCase())) {
+      const relPath = path.relative(baseDir, fullPath).split(path.sep).join('/');
+      results.push(relPath);
+    }
+  }
+  return results;
+}
+
+app.get('/api/available-assets', (_req, res) => {
+  const assetsDir = path.join(__dirname, 'assets');
+  const files = listAssetImages(assetsDir, __dirname);
+  res.json({ files });
+});
+
+app.use(express.static(__dirname));
+
+app.use((req, res) => {
+  if (path.extname(req.path)) {
+    return res.status(404).send('Not found');
+  }
+  res.sendFile(path.join(__dirname, 'index.html'));
+});
+
+app.listen(PORT, HOST, () => {
+  console.log(`Server running at http://${HOST}:${PORT}`);
+});
