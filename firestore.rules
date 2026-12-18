@@ -1,0 +1,122 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Reusable Hardened Helpers ---
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isAdmin() {
+      return isVerified() && (
+        request.auth.token.email == 'lukmanyunusa3055@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isSafeImageDataUrl(val) {
+      return val is string
+        && val.size() >= 30
+        && val.size() <= 900000
+        && (
+          val[0:23] == 'data:image/webp;base64,' ||
+          val[0:23] == 'data:image/jpeg;base64,' ||
+          val[0:22] == 'data:image/png;base64,'
+        );
+    }
+
+    function isValidPortfolioWork(data) {
+      return data.keys().hasAll([
+          'title', 'client', 'category', 'tag', 'branding', 'role',
+          'deliverables', 'timeline', 'description', 'challenge',
+          'solution', 'imageData', 'isPublished', 'ownerId',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'title', 'client', 'category', 'tag', 'branding', 'role',
+          'deliverables', 'timeline', 'description', 'challenge',
+          'solution', 'imageData', 'isPublished', 'ownerId',
+          'createdAt', 'updatedAt'
+        ])
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
+        && data.client is string && data.client.size() >= 1 && data.client.size() <= 100
+        && data.category is string && data.category in ['logos', 'flyers', 'print', 'branding', 'artcovers']
+        && data.tag is string && data.tag.size() >= 1 && data.tag.size() <= 50
+        && data.branding is bool
+        && data.role is string && data.role.size() >= 1 && data.role.size() <= 80
+        && data.deliverables is string && data.deliverables.size() >= 1 && data.deliverables.size() <= 160
+        && data.timeline is string && data.timeline.size() >= 1 && data.timeline.size() <= 40
+        && data.description is string && data.description.size() >= 1 && data.description.size() <= 1000
+        && data.challenge is string && data.challenge.size() >= 1 && data.challenge.size() <= 1000
+        && data.solution is string && data.solution.size() >= 1 && data.solution.size() <= 1000
+        && isSafeImageDataUrl(data.imageData)
+        && data.isPublished is bool
+        && data.ownerId is string && isValidId(data.ownerId)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // --- Portfolio Works Collection ---
+    match /portfolioWorks/{workId} {
+      // Single-document read: public if published, otherwise verified admin
+      allow get: if isValidId(workId) && (existing().isPublished == true || isAdmin());
+
+      // List queries must enforce resource.data.isPublished == true (or admin)
+      allow list: if resource.data.isPublished == true || isAdmin();
+
+      // Create: Auth -> Static Validation -> Relational Admin Check
+      allow create: if isSignedIn()
+        && isVerified()
+        && isValidId(workId)
+        && isValidPortfolioWork(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isAdmin();
+
+      // Update: Validation helper wraps block; Auth -> Static -> Immutable/Action -> Admin
+      allow update: if isValidPortfolioWork(incoming())
+        && isSignedIn()
+        && isVerified()
+        && isValidId(workId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'title', 'client', 'category', 'tag', 'branding', 'role',
+          'deliverables', 'timeline', 'description', 'challenge',
+          'solution', 'imageData', 'isPublished', 'updatedAt'
+        ])
+        && isAdmin();
+
+      // Delete: verified admin only
+      allow delete: if isSignedIn() && isVerified() && isValidId(workId) && isAdmin();
+    }
+
+    // --- Admins Registry (server-managed only) ---
+    match /admins/{adminId} {
+      allow get: if isSignedIn() && isValidId(adminId) && (request.auth.uid == adminId || isAdmin());
+      allow list, create, update, delete: if false;
+    }
+  }
+}
