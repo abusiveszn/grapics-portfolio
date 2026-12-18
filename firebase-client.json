@@ -1,0 +1,321 @@
+import { initializeApp, getApps, getApp } from 'https://www.gstatic.com/firebasejs/11.4.0/firebase-app.js';
+import {
+  getAuth,
+  GoogleAuthProvider,
+  onAuthStateChanged,
+  signInWithPopup,
+  signOut,
+} from 'https://www.gstatic.com/firebasejs/11.4.0/firebase-auth.js';
+import {
+  getFirestore,
+  collection,
+  doc,
+  getDoc,
+  getDocFromServer,
+  getDocs,
+  addDoc,
+  deleteDoc,
+  query,
+  where,
+  limit,
+  serverTimestamp,
+} from 'https://www.gstatic.com/firebasejs/11.4.0/firebase-firestore.js';
+
+const OperationType = Object.freeze({
+  CREATE: 'create',
+  UPDATE: 'update',
+  DELETE: 'delete',
+  LIST: 'list',
+  GET: 'get',
+  WRITE: 'write',
+});
+
+const BOOTSTRAPPED_ADMIN_EMAIL = 'lukmanyunusa3055@gmail.com';
+const MAX_IMAGE_DATA_LENGTH = 850000;
+const COLLECTION_NAME = 'portfolioWorks';
+
+let auth = null;
+let db = null;
+let googleProvider = null;
+let currentUser = null;
+let currentIsAdmin = false;
+let authReady = false;
+
+function handleFirestoreError(error, operationType, path) {
+  const errInfo = {
+    error: error instanceof Error ? error.message : String(error),
+    authInfo: {
+      userId: auth?.currentUser?.uid,
+      email: auth?.currentUser?.email,
+      emailVerified: auth?.currentUser?.emailVerified,
+      isAnonymous: auth?.currentUser?.isAnonymous,
+      tenantId: auth?.currentUser?.tenantId,
+      providerInfo:
+        auth?.currentUser?.providerData?.map((provider) => ({
+          providerId: provider.providerId,
+          email: provider.email,
+        })) || [],
+    },
+    operationType,
+    path,
+  };
+  console.error('Firestore Error: ', JSON.stringify(errInfo));
+  throw new Error(JSON.stringify(errInfo));
+}
+
+async function testConnection() {
+  try {
+    await getDocFromServer(doc(db, 'test', 'connection'));
+  } catch (error) {
+    if (error instanceof Error && error.message.includes('the client is offline')) {
+      console.error('Please check your Firebase configuration.');
+    }
+  }
+}
+
+async function checkIsAdmin(user) {
+  if (!user || !user.emailVerified) return false;
+  if (user.email === BOOTSTRAPPED_ADMIN_EMAIL) return true;
+  try {
+    const snap = await getDoc(doc(db, 'admins', user.uid));
+    return snap.exists();
+  } catch {
+    return false;
+  }
+}
+
+function loadImageElement(file) {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      URL.revokeObjectURL(url);
+      resolve(img);
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(url);
+      reject(new Error(`Could not read image "${file.name}".`));
+    };
+    img.src = url;
+  });
+}
+
+function encodeCanvas(canvas, mime, quality) {
+  const dataUrl = canvas.toDataURL(mime, quality);
+  if (
+    dataUrl.startsWith('data:image/webp;base64,') ||
+    dataUrl.startsWith('data:image/jpeg;base64,') ||
+    dataUrl.startsWith('data:image/png;base64,')
+  ) {
+    return dataUrl;
+  }
+  return canvas.toDataURL('image/jpeg', quality);
+}
+
+async function compressImageFile(file) {
+  const allowedTypes = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif']);
+  if (!allowedTypes.has(file.type)) {
+    throw new Error(`Unsupported file format for "${file.name}". Use JPG, PNG, or WebP.`);
+  }
+
+  const img = await loadImageElement(file);
+  const attempts = [
+    { maxDim: 1200, mime: 'image/webp', quality: 0.84 },
+    { maxDim: 1080, mime: 'image/webp', quality: 0.72 },
+    { maxDim: 960, mime: 'image/jpeg', quality: 0.76 },
+    { maxDim: 800, mime: 'image/jpeg', quality: 0.62 },
+    { maxDim: 640, mime: 'image/jpeg', quality: 0.55 },
+  ];
+
+  const canvas = document.createElement('canvas');
+  const ctx = canvas.getContext('2d');
+  if (!ctx) {
+    throw new Error('Image processing is not supported in this browser.');
+  }
+
+  for (const step of attempts) {
+    const scale = Math.min(1, step.maxDim / Math.max(img.width, img.height));
+    const width = Math.max(1, Math.round(img.width * scale));
+    const height = Math.max(1, Math.round(img.height * scale));
+    canvas.width = width;
+    canvas.height = height;
+
+    if (step.mime === 'image/jpeg') {
+      ctx.fillStyle = '#0f111a';
+      ctx.fillRect(0, 0, width, height);
+    } else {
+      ctx.clearRect(0, 0, width, height);
+    }
+    ctx.drawImage(img, 0, 0, width, height);
+
+    const dataUrl = encodeCanvas(canvas, step.mime, step.quality);
+    if (dataUrl.length <= MAX_IMAGE_DATA_LENGTH) {
+      return {
+        dataUrl,
+        width,
+        height,
+        approxKB: Math.round((dataUrl.length * 0.75) / 1024),
+      };
+    }
+  }
+
+  throw new Error(`"${file.name}" is still too large after compression. Try a smaller image.`);
+}
+
+async function fetchUploadedWorks() {
+  if (!db) return [];
+  try {
+    const q = query(
+      collection(db, COLLECTION_NAME),
+      where('isPublished', '==', true),
+      limit(100)
+    );
+    const snap = await getDocs(q);
+    const items = snap.docs.map((docSnap) => {
+      const data = docSnap.data();
+      return {
+        id: `cloud-${docSnap.id}`,
+        docId: docSnap.id,
+        isCloud: true,
+        title: data.title,
+        client: data.client,
+        category: data.category,
+        tag: data.tag,
+        branding: Boolean(data.branding),
+        role: data.role,
+        deliverables: data.deliverables,
+        timeline: data.timeline,
+        description: data.description,
+        challenge: data.challenge,
+        solution: data.solution,
+        image: data.imageData,
+        ownerId: data.ownerId,
+        createdAtMs: data.createdAt?.toMillis ? data.createdAt.toMillis() : 0,
+      };
+    });
+    items.sort((a, b) => b.createdAtMs - a.createdAtMs);
+    return items;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, COLLECTION_NAME);
+  }
+}
+
+async function uploadPortfolioWork(payload) {
+  if (!db || !auth?.currentUser) {
+    throw new Error('Please sign in first to upload artwork.');
+  }
+  const docPayload = {
+    title: String(payload.title || '').trim().slice(0, 120),
+    client: String(payload.client || '').trim().slice(0, 100),
+    category: payload.category,
+    tag: String(payload.tag || '').trim().slice(0, 50),
+    branding: Boolean(payload.branding),
+    role: String(payload.role || '').trim().slice(0, 80),
+    deliverables: String(payload.deliverables || '').trim().slice(0, 160),
+    timeline: String(payload.timeline || '').trim().slice(0, 40),
+    description: String(payload.description || '').trim().slice(0, 1000),
+    challenge: String(payload.challenge || '').trim().slice(0, 1000),
+    solution: String(payload.solution || '').trim().slice(0, 1000),
+    imageData: payload.imageData,
+    isPublished: true,
+    ownerId: auth.currentUser.uid,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+
+  try {
+    const docRef = await addDoc(collection(db, COLLECTION_NAME), docPayload);
+    return {
+      id: `cloud-${docRef.id}`,
+      docId: docRef.id,
+      isCloud: true,
+      title: docPayload.title,
+      client: docPayload.client,
+      category: docPayload.category,
+      tag: docPayload.tag,
+      branding: docPayload.branding,
+      role: docPayload.role,
+      deliverables: docPayload.deliverables,
+      timeline: docPayload.timeline,
+      description: docPayload.description,
+      challenge: docPayload.challenge,
+      solution: docPayload.solution,
+      image: docPayload.imageData,
+      ownerId: docPayload.ownerId,
+      createdAtMs: Date.now(),
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, COLLECTION_NAME);
+  }
+}
+
+async function deletePortfolioWork(docId) {
+  if (!db || !auth?.currentUser) {
+    throw new Error('Please sign in first to delete artwork.');
+  }
+  const path = `${COLLECTION_NAME}/${docId}`;
+  try {
+    await deleteDoc(doc(db, COLLECTION_NAME, docId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+async function signInWithGoogle() {
+  if (!auth || !googleProvider) {
+    throw new Error('Authentication is still initializing. Please try again.');
+  }
+  return signInWithPopup(auth, googleProvider);
+}
+
+async function signOutUser() {
+  if (!auth) return;
+  return signOut(auth);
+}
+
+async function initFirebase() {
+  try {
+    const cfg = await fetch('/firebase-applet-config.json').then((r) => {
+      if (!r.ok) throw new Error('Could not load Firebase config');
+      return r.json();
+    });
+    const app = getApps().length ? getApp() : initializeApp(cfg);
+    auth = getAuth(app);
+    db = getFirestore(app, cfg.firestoreDatabaseId);
+    googleProvider = new GoogleAuthProvider();
+
+    if (typeof window !== 'undefined') {
+      testConnection();
+    }
+
+    onAuthStateChanged(auth, async (user) => {
+      currentUser = user;
+      currentIsAdmin = await checkIsAdmin(user);
+      authReady = true;
+      window.dispatchEvent(
+        new CustomEvent('portfolio-auth-changed', {
+          detail: { user: currentUser, isAdmin: currentIsAdmin, authReady },
+        })
+      );
+    });
+
+    window.portfolioCloud = {
+      isReady: () => Boolean(db),
+      isAuthReady: () => authReady,
+      getUser: () => currentUser,
+      isAdmin: () => currentIsAdmin,
+      signInWithGoogle,
+      signOutUser,
+      fetchUploadedWorks,
+      uploadPortfolioWork,
+      deletePortfolioWork,
+      compressImageFile,
+    };
+
+    window.dispatchEvent(new CustomEvent('portfolio-cloud-ready'));
+  } catch (err) {
+    console.error('Firebase initialization failed:', err);
+  }
+}
+
+initFirebase();
