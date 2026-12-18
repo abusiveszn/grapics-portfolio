@@ -104,6 +104,11 @@ const defaultTextTemplates = {
         description: (title, client) => `Developed a comprehensive visual brand identity system for ${client}, ensuring seamless visual consistency across multiple marketing touchpoints.`,
         challenge: (title, client) => `Aligning visual tone across physical print stationery, digital media, packaging, and signboards to build a unified client impression.`,
         solution: (title, client) => `We created modular brand guidelines, color palettes, and custom typography pairings. This cohesive design kit bridges all channels for an authoritative, luxury brand presence.`
+    },
+    artcovers: {
+        description: (title, client) => `Crafted bespoke cover artwork for ${client}'s release "${title}", capturing the mood, story, and visual identity across streaming and print platforms.`,
+        challenge: (title, client) => `Balancing atmospheric storytelling and striking focal composition so the cover stays iconic both at full size and as a small streaming thumbnail.`,
+        solution: (title, client) => `Combined layered digital composition, custom color grading, and expressive typography to deliver a memorable cover ready for digital release and physical sleeves.`
     }
 };
 
@@ -129,6 +134,87 @@ baseProjects.forEach(proj => {
     };
 });
 
+let cloudProjects = [];
+let availableAssetsSet = null;
+let uploadQueue = [];
+
+const CATEGORY_LABELS = {
+    logos: "Logo Design",
+    flyers: "Flyers & Promotion",
+    print: "Print & Stationery",
+    artcovers: "Art Covers",
+    branding: "Branding"
+};
+
+function escapeHtml(value) {
+    return String(value ?? "").replace(/[&<>"']/g, (ch) => ({
+        "&": "&amp;",
+        "<": "&lt;",
+        ">": "&gt;",
+        '"': "&quot;",
+        "'": "&#39;"
+    }[ch]));
+}
+
+function safeImageSrc(src) {
+    const str = String(src ?? "").trim();
+    if (
+        str.startsWith("data:image/webp;base64,") ||
+        str.startsWith("data:image/jpeg;base64,") ||
+        str.startsWith("data:image/png;base64,") ||
+        str.startsWith("assets/")
+    ) {
+        return escapeHtml(str);
+    }
+    return "";
+}
+
+function getAllProjects() {
+    const localProjects = availableAssetsSet
+        ? baseProjects.filter(proj => availableAssetsSet.has(proj.image))
+        : baseProjects;
+    return [...cloudProjects, ...localProjects];
+}
+
+function getProjectDetails(id) {
+    const cloudMatch = cloudProjects.find(proj => String(proj.id) === String(id));
+    if (cloudMatch) return cloudMatch;
+    return projectData[id] || null;
+}
+
+function buildReadableTitle(filename) {
+    return String(filename || "Untitled Design")
+        .replace(/\.[^/.]+$/, "")
+        .replace(/[_-]+/g, " ")
+        .replace(/\s+/g, " ")
+        .trim()
+        .slice(0, 120) || "Untitled Design";
+}
+
+async function loadAvailableAssets() {
+    try {
+        const res = await fetch("/api/available-assets");
+        if (!res.ok) return;
+        const data = await res.json();
+        if (Array.isArray(data.files)) {
+            availableAssetsSet = new Set(data.files);
+            renderPortfolio();
+        }
+    } catch {
+        // Leave fallback project list untouched if endpoint is unavailable
+    }
+}
+
+async function loadCloudProjects() {
+    if (!window.portfolioCloud || !window.portfolioCloud.isReady()) return;
+    try {
+        cloudProjects = await window.portfolioCloud.fetchUploadedWorks();
+        renderPortfolio();
+    } catch (err) {
+        console.error("Failed to load uploaded portfolio works:", err);
+    }
+}
+
 // --- Initialization on DOM Load ---
 document.addEventListener("DOMContentLoaded", () => {
     initCustomCursor();
@@ -136,9 +222,18 @@ document.addEventListener("DOMContentLoaded", () => {
     initMobileNav();
     initPortfolioFilters();
     initCaseStudyModal();
+    initUploadModal();
     initTestimonialsSlider();
     initContactForm();
     initScrollHighlights();
+    loadAvailableAssets();
+
+    if (window.portfolioCloud?.isReady()) {
+        loadCloudProjects();
+    }
+    window.addEventListener("portfolio-cloud-ready", () => {
+        loadCloudProjects();
+    });
 });
 
 // --- 1. Custom Cursor Follower ---
@@ -235,9 +330,10 @@ function renderPortfolio() {
     if (!grid) return;
 
     // Filter projects based on active filter
-    const filteredProjects = baseProjects.filter(proj => {
+    const allProjects = getAllProjects();
+    const filteredProjects = allProjects.filter(proj => {
         if (activeFilter === 'all') return true;
-        if (activeFilter === 'branding') return proj.branding === true;
+        if (activeFilter === 'branding') return proj.branding === true || proj.category === 'branding';
         return proj.category === activeFilter;
     });
 
@@ -247,33 +343,61 @@ function renderPortfolio() {
     // Clear grid
     grid.innerHTML = "";
 
-    // Generate HTML for each project
-    projectsToDisplay.forEach((proj, idx) => {
-        const card = document.createElement("div");
-        card.className = "portfolio-item card fade-in-up";
-        card.style.animationDelay = `${(idx % 12) * 0.05}s`;
-        card.setAttribute("data-category", proj.category);
-        if (proj.branding) {
-            card.setAttribute("data-branding", "true");
-        }
-        card.setAttribute("data-id", proj.id);
-
-        card.innerHTML = `
-            <div class="portfolio-img-wrapper">
-                <img src="${proj.image}" alt="${proj.title} Showcase" class="portfolio-img" loading="lazy">
-                <div class="portfolio-hover-overlay">
-                    <span class="portfolio-action-btn"><i class="fa-solid fa-expand"></i> View Details</span>
-                </div>
-            </div>
-            <div class="portfolio-meta">
-                <span class="portfolio-item-tag">${proj.tag}</span>
-                <h3 class="portfolio-item-title">${proj.title}</h3>
-                <p class="portfolio-item-desc">${proj.client}</p>
-            </div>
+    // Empty state for categories without uploaded assets yet
+    if (projectsToDisplay.length === 0) {
+        const emptyCard = document.createElement("div");
+        emptyCard.className = "portfolio-empty-state card fade-in-up";
+        const catLabel = CATEGORY_LABELS[activeFilter] || "this category";
+        emptyCard.innerHTML = `
+            <i class="fa-solid fa-folder-open portfolio-empty-icon"></i>
+            <h3 class="portfolio-empty-title">No ${escapeHtml(catLabel)} Works Yet</h3>
+            <p class="portfolio-empty-desc">Upload your ${escapeHtml(catLabel.toLowerCase())} images to showcase them right here in your live portfolio.</p>
+            <button type="button" class="btn btn-primary btn-sm" id="emptyUploadBtn">
+                <i class="fa-solid fa-cloud-arrow-up"></i>
+                <span>Upload Work</span>
+            </button>
         `;
+        grid.appendChild(emptyCard);
 
-        grid.appendChild(card);
-    });
+        const emptyUploadBtn = document.getElementById("emptyUploadBtn");
+        if (emptyUploadBtn) {
+            emptyUploadBtn.addEventListener("click", () => {
+                const uploadSelect = document.getElementById("uploadCategory");
+                if (uploadSelect && CATEGORY_LABELS[activeFilter]) {
+                    uploadSelect.value = activeFilter;
+                }
+                openUploadModal();
+            });
+        }
+    } else {
+        // Generate HTML for each project
+        projectsToDisplay.forEach((proj, idx) => {
+            const card = document.createElement("div");
+            card.className = "portfolio-item card fade-in-up";
+            card.style.animationDelay = `${(idx % 12) * 0.05}s`;
+            card.setAttribute("data-category", proj.category);
+            if (proj.branding || proj.category === 'branding') {
+                card.setAttribute("data-branding", "true");
+            }
+            card.setAttribute("data-id", String(proj.id));
+
+            card.innerHTML = `
+                <div class="portfolio-img-wrapper">
+                    <img src="${safeImageSrc(proj.image)}" alt="${escapeHtml(proj.title)} Showcase" class="portfolio-img" loading="lazy">
+                    <div class="portfolio-hover-overlay">
+                        <span class="portfolio-action-btn"><i class="fa-solid fa-expand"></i> View Details</span>
+                    </div>
+                </div>
+                <div class="portfolio-meta">
+                    <span class="portfolio-item-tag">${escapeHtml(proj.tag)}</span>
+                    <h3 class="portfolio-item-title">${escapeHtml(proj.title)}</h3>
+                    <p class="portfolio-item-desc">${escapeHtml(proj.client)}</p>
+                </div>
+            `;
+
+            grid.appendChild(card);
+        });
+    }
 
     // Control visibility of "Load More" button container
     const loadMoreContainer = document.getElementById("loadMoreContainer");
@@ -339,55 +463,96 @@ function initCaseStudyModal() {
         if (!item) return;
 
         const id = item.getAttribute("data-id");
-        const data = projectData[id];
+        const data = getProjectDetails(id);
 
         if (data) {
+            const canDelete = Boolean(data.isCloud && data.docId && window.portfolioCloud?.isAdmin());
             contentBox.innerHTML = `
-                <span class="modal-header-tag">${data.tag}</span>
-                <h2 class="modal-title">${data.title}</h2>
+                <span class="modal-header-tag">${escapeHtml(data.tag)}</span>
+                <h2 class="modal-title">${escapeHtml(data.title)}</h2>
                 
                 <div class="modal-meta-grid">
                     <div>
                         <span class="modal-meta-item-label">Client</span>
-                        <span class="modal-meta-item-val">${data.client}</span>
+                        <span class="modal-meta-item-val">${escapeHtml(data.client)}</span>
                     </div>
                     <div>
                         <span class="modal-meta-item-label">Role</span>
-                        <span class="modal-meta-item-val">${data.role}</span>
+                        <span class="modal-meta-item-val">${escapeHtml(data.role)}</span>
                     </div>
                     <div>
                         <span class="modal-meta-item-label">Deliverables</span>
-                        <span class="modal-meta-item-val">${data.deliverables}</span>
+                        <span class="modal-meta-item-val">${escapeHtml(data.deliverables)}</span>
                     </div>
                     <div>
                         <span class="modal-meta-item-label">Timeline</span>
-                        <span class="modal-meta-item-val">${data.timeline}</span>
+                        <span class="modal-meta-item-val">${escapeHtml(data.timeline)}</span>
                     </div>
                 </div>
                 
                 <div class="modal-main-img-wrapper">
-                    <img src="${data.image}" alt="${data.title} Case Study Preview" class="modal-main-img">
+                    <img src="${safeImageSrc(data.image)}" alt="${escapeHtml(data.title)} Case Study Preview" class="modal-main-img">
                 </div>
                 
                 <div class="modal-case-body">
                     <div>
                         <h3 class="modal-body-title">Project Overview</h3>
-                        <p class="modal-body-text">${data.description}</p>
+                        <p class="modal-body-text">${escapeHtml(data.description)}</p>
                     </div>
                     <div>
                         <h3 class="modal-body-title">Challenge & Solution</h3>
-                        <p class="modal-body-text"><strong>The Challenge:</strong> ${data.challenge}</p>
+                        <p class="modal-body-text"><strong>The Challenge:</strong> ${escapeHtml(data.challenge)}</p>
                         <br>
-                        <p class="modal-body-text"><strong>Our Strategy:</strong> ${data.solution}</p>
+                        <p class="modal-body-text"><strong>Our Strategy:</strong> ${escapeHtml(data.solution)}</p>
                     </div>
                 </div>
 
                 <div class="modal-footer">
-                    <button class="btn btn-primary" onclick="window.location.href='#contact'; document.getElementById('projectModal').classList.remove('active'); document.body.classList.remove('modal-open');">
+                    <button class="btn btn-primary" type="button" id="modalInquireBtn">
                         Inquire About Similar Project <i class="fa-solid fa-arrow-right-long btn-icon"></i>
                     </button>
+                    ${canDelete ? `
+                        <button class="btn btn-danger-outline" type="button" id="modalDeleteWorkBtn" data-confirm="false">
+                            <i class="fa-solid fa-trash"></i>
+                            <span>Delete Work</span>
+                        </button>
+                    ` : ''}
                 </div>
             `;
+
+            const inquireBtn = document.getElementById("modalInquireBtn");
+            if (inquireBtn) {
+                inquireBtn.addEventListener("click", () => {
+                    closeModal();
+                    window.location.href = "#contact";
+                });
+            }
+
+            const deleteBtn = document.getElementById("modalDeleteWorkBtn");
+            if (deleteBtn) {
+                deleteBtn.addEventListener("click", async () => {
+                    if (deleteBtn.getAttribute("data-confirm") !== "true") {
+                        deleteBtn.setAttribute("data-confirm", "true");
+                        deleteBtn.innerHTML = `<i class="fa-solid fa-triangle-exclamation"></i><span>Confirm Delete</span>`;
+                        return;
+                    }
+                    deleteBtn.disabled = true;
+                    deleteBtn.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i><span>Deleting...</span>`;
+                    try {
+                        await window.portfolioCloud.deletePortfolioWork(data.docId);
+                        cloudProjects = cloudProjects.filter(p => p.docId !== data.docId);
+                        renderPortfolio();
+                        closeModal();
+                        showToast("Design removed from portfolio.", "success");
+                    } catch (err) {
+                        console.error(err);
+                        showToast("Could not delete this work. Please verify owner sign-in.", "error");
+                        deleteBtn.disabled = false;
+                        deleteBtn.setAttribute("data-confirm", "false");
+                        deleteBtn.innerHTML = `<i class="fa-solid fa-trash"></i><span>Delete Work</span>`;
+                    }
+                });
+            }
 
             modal.classList.add("active");
             document.body.classList.add("modal-open");
@@ -413,6 +578,315 @@ function initCaseStudyModal() {
     document.addEventListener("keydown", (e) => {
         if (e.key === "Escape" && modal.classList.contains("active")) {
             closeModal();
+        }
+    });
+}
+
+// --- 5b. Upload Work Modal & Owner Auth ---
+function openUploadModal() {
+    const modal = document.getElementById("uploadModal");
+    if (!modal) return;
+    syncUploadAuthUI();
+    modal.classList.add("active");
+    document.body.classList.add("modal-open");
+}
+
+function syncUploadAuthUI() {
+    const authPanel = document.getElementById("uploadAuthPanel");
+    const authDesc = document.getElementById("uploadAuthDesc");
+    const form = document.getElementById("uploadWorkForm");
+    const ownerBar = document.getElementById("uploadOwnerBar");
+    const ownerEmail = document.getElementById("uploadOwnerEmail");
+    const signInBtn = document.getElementById("googleSignInBtn");
+
+    if (!authPanel || !form || !ownerBar) return;
+
+    const cloud = window.portfolioCloud;
+    const user = cloud?.getUser();
+    const isAdmin = Boolean(cloud?.isAdmin());
+
+    if (user && isAdmin) {
+        authPanel.hidden = true;
+        form.hidden = false;
+        ownerBar.hidden = false;
+        if (ownerEmail) ownerEmail.textContent = user.email || "Verified Owner";
+    } else if (user && !isAdmin) {
+        authPanel.hidden = false;
+        form.hidden = true;
+        ownerBar.hidden = false;
+        if (ownerEmail) ownerEmail.textContent = user.email || "Signed In";
+        if (authDesc) {
+            authDesc.textContent = "This account does not have owner permissions to upload or delete works. Sign out and sign in with the verified owner email.";
+        }
+        if (signInBtn) signInBtn.hidden = true;
+    } else {
+        authPanel.hidden = false;
+        form.hidden = true;
+        ownerBar.hidden = true;
+        if (authDesc) {
+            authDesc.textContent = "Sign in with the portfolio owner Google account to upload or delete works. Visitors can still browse every published design freely.";
+        }
+        if (signInBtn) signInBtn.hidden = false;
+    }
+}
+
+function renderUploadQueue() {
+    const list = document.getElementById("uploadPreviewList");
+    if (!list) return;
+
+    if (uploadQueue.length === 0) {
+        list.hidden = true;
+        list.innerHTML = "";
+        return;
+    }
+
+    list.hidden = false;
+    list.innerHTML = "";
+
+    uploadQueue.forEach((item, index) => {
+        const row = document.createElement("div");
+        row.className = "upload-preview-item";
+        row.innerHTML = `
+            <img src="${safeImageSrc(item.dataUrl)}" alt="Preview" class="upload-preview-thumb">
+            <div class="upload-preview-fields">
+                <input type="text" class="form-input upload-preview-title-input" value="${escapeHtml(item.title)}" maxlength="120" placeholder="Project Title" required>
+                <span class="upload-preview-meta">${escapeHtml(item.width)} × ${escapeHtml(item.height)}px · ${escapeHtml(item.approxKB)} KB optimized</span>
+            </div>
+            <button type="button" class="upload-preview-remove" aria-label="Remove image">
+                <i class="fa-solid fa-xmark"></i>
+            </button>
+        `;
+
+        const titleInput = row.querySelector(".upload-preview-title-input");
+        titleInput.addEventListener("input", () => {
+            uploadQueue[index].title = titleInput.value;
+        });
+
+        const removeBtn = row.querySelector(".upload-preview-remove");
+        removeBtn.addEventListener("click", () => {
+            uploadQueue.splice(index, 1);
+            renderUploadQueue();
+        });
+
+        list.appendChild(row);
+    });
+}
+
+function initUploadModal() {
+    const modal = document.getElementById("uploadModal");
+    const openBtn = document.getElementById("openUploadModalBtn");
+    const closeBtn = document.getElementById("uploadModalCloseBtn");
+    const signInBtn = document.getElementById("googleSignInBtn");
+    const signOutBtn = document.getElementById("ownerSignOutBtn");
+    const dropzone = document.getElementById("uploadDropzone");
+    const fileInput = document.getElementById("uploadFileInput");
+    const form = document.getElementById("uploadWorkForm");
+    const submitBtn = document.getElementById("uploadSubmitBtn");
+    const progressWrap = document.getElementById("uploadProgressWrap");
+    const progressFill = document.getElementById("uploadProgressFill");
+    const progressText = document.getElementById("uploadProgressText");
+
+    if (!modal || !form) return;
+
+    function closeUploadModal() {
+        modal.classList.remove("active");
+        document.body.classList.remove("modal-open");
+    }
+
+    if (openBtn) openBtn.addEventListener("click", openUploadModal);
+    if (closeBtn) closeBtn.addEventListener("click", closeUploadModal);
+
+    modal.addEventListener("click", (e) => {
+        if (e.target === modal) closeUploadModal();
+    });
+
+    document.addEventListener("keydown", (e) => {
+        if (e.key === "Escape" && modal.classList.contains("active")) {
+            closeUploadModal();
+        }
+    });
+
+    window.addEventListener("portfolio-auth-changed", () => {
+        syncUploadAuthUI();
+    });
+
+    if (signInBtn) {
+        signInBtn.addEventListener("click", async () => {
+            if (!window.portfolioCloud?.isReady()) {
+                showToast("Cloud connection is still starting. Please try again in a moment.", "error");
+                return;
+            }
+            signInBtn.disabled = true;
+            try {
+                await window.portfolioCloud.signInWithGoogle();
+                syncUploadAuthUI();
+            } catch (err) {
+                console.error(err);
+                showToast("Sign-in cancelled or blocked. Please try again.", "error");
+            } finally {
+                signInBtn.disabled = false;
+            }
+        });
+    }
+
+    if (signOutBtn) {
+        signOutBtn.addEventListener("click", async () => {
+            try {
+                await window.portfolioCloud.signOutUser();
+                uploadQueue = [];
+                renderUploadQueue();
+                syncUploadAuthUI();
+                showToast("Signed out successfully.", "success");
+            } catch (err) {
+                console.error(err);
+            }
+        });
+    }
+
+    async function handleSelectedFiles(fileList) {
+        const files = Array.from(fileList || []);
+        if (files.length === 0) return;
+
+        if (!window.portfolioCloud?.compressImageFile) {
+            showToast("Image uploader is still loading. Please try again.", "error");
+            return;
+        }
+
+        const remainingSlots = 12 - uploadQueue.length;
+        if (remainingSlots <= 0) {
+            showToast("You can queue up to 12 images at a time.", "error");
+            return;
+        }
+
+        for (const file of files.slice(0, remainingSlots)) {
+            try {
+                const compressed = await window.portfolioCloud.compressImageFile(file);
+                uploadQueue.push({
+                    title: buildReadableTitle(file.name),
+                    dataUrl: compressed.dataUrl,
+                    width: compressed.width,
+                    height: compressed.height,
+                    approxKB: compressed.approxKB,
+                });
+            } catch (err) {
+                showToast(err.message || `Could not optimize ${file.name}.`, "error");
+            }
+        }
+        renderUploadQueue();
+        if (fileInput) fileInput.value = "";
+    }
+
+    if (dropzone && fileInput) {
+        dropzone.addEventListener("click", () => fileInput.click());
+        fileInput.addEventListener("change", () => handleSelectedFiles(fileInput.files));
+
+        ["dragenter", "dragover"].forEach(evtName => {
+            dropzone.addEventListener(evtName, (e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                dropzone.classList.add("dragover");
+            });
+        });
+
+        ["dragleave", "drop"].forEach(evtName => {
+            dropzone.addEventListener(evtName, (e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                dropzone.classList.remove("dragover");
+            });
+        });
+
+        dropzone.addEventListener("drop", (e) => {
+            if (e.dataTransfer?.files) {
+                handleSelectedFiles(e.dataTransfer.files);
+            }
+        });
+    }
+
+    form.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        if (!window.portfolioCloud?.isAdmin()) {
+            showToast("Please sign in with the owner account first.", "error");
+            return;
+        }
+        if (uploadQueue.length === 0) {
+            showToast("Select at least one image to upload.", "error");
+            return;
+        }
+
+        const category = document.getElementById("uploadCategory").value;
+        const client = document.getElementById("uploadClient").value.trim();
+        const role = document.getElementById("uploadRole").value.trim();
+        const timeline = document.getElementById("uploadTimeline").value.trim();
+        const deliverables = document.getElementById("uploadDeliverables").value.trim();
+        const branding = Boolean(document.getElementById("uploadBranding").checked || category === "branding");
+        const customDescription = document.getElementById("uploadDescription").value.trim();
+
+        const tag = CATEGORY_LABELS[category] || "Portfolio Work";
+        const template = defaultTextTemplates[category] || defaultTextTemplates.logos;
+
+        const originalBtnHtml = submitBtn.innerHTML;
+        submitBtn.disabled = true;
+        if (progressWrap) progressWrap.hidden = false;
+
+        let uploadedCount = 0;
+        const newWorks = [];
+
+        try {
+            for (let i = 0; i < uploadQueue.length; i++) {
+                const item = uploadQueue[i];
+                const title = item.title.trim() || `Design Work ${i + 1}`;
+                if (progressText) {
+                    progressText.textContent = `Uploading ${i + 1} of ${uploadQueue.length}: ${title}...`;
+                }
+                if (progressFill) {
+                    progressFill.style.width = `${Math.round((i / uploadQueue.length) * 100)}%`;
+                }
+
+                const created = await window.portfolioCloud.uploadPortfolioWork({
+                    title,
+                    client,
+                    category,
+                    tag,
+                    branding,
+                    role,
+                    deliverables,
+                    timeline,
+                    description: customDescription || template.description(title, client),
+                    challenge: template.challenge(title, client),
+                    solution: template.solution(title, client),
+                    imageData: item.dataUrl,
+                });
+
+                newWorks.push(created);
+                uploadedCount++;
+            }
+
+            if (progressFill) progressFill.style.width = "100%";
+            if (progressText) progressText.textContent = `Uploaded ${uploadedCount} work(s) successfully!`;
+
+            cloudProjects = [...newWorks.reverse(), ...cloudProjects];
+            uploadQueue = [];
+            renderUploadQueue();
+            form.reset();
+            const roleEl = document.getElementById("uploadRole");
+            const timeEl = document.getElementById("uploadTimeline");
+            if (roleEl) roleEl.value = "Graphic Designer";
+            if (timeEl) timeEl.value = "1 Week";
+
+            renderPortfolio();
+            closeUploadModal();
+            showToast(`Uploaded ${uploadedCount} design${uploadedCount === 1 ? "" : "s"} to your portfolio!`, "success");
+        } catch (err) {
+            console.error(err);
+            showToast("Upload failed. Check your connection and owner sign-in.", "error");
+        } finally {
+            submitBtn.disabled = false;
+            submitBtn.innerHTML = originalBtnHtml;
+            setTimeout(() => {
+                if (progressWrap) progressWrap.hidden = true;
+                if (progressFill) progressFill.style.width = "0%";
+            }, 600);
         }
     });
 }
