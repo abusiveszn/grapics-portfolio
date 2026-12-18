@@ -1,0 +1,145 @@
+{
+  "entities": {
+    "PortfolioWork": {
+      "title": "Portfolio Work",
+      "description": "An uploaded graphic design work displayed in the Design.Szn public portfolio grid and case study modal.",
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string",
+          "description": "Display title of the design project.",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "client": {
+          "type": "string",
+          "description": "Client or brand name associated with the work.",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "category": {
+          "type": "string",
+          "description": "Portfolio filter category key.",
+          "enum": ["logos", "flyers", "print", "branding", "artcovers"]
+        },
+        "tag": {
+          "type": "string",
+          "description": "Human-readable category label shown on the card.",
+          "minLength": 1,
+          "maxLength": 50
+        },
+        "branding": {
+          "type": "boolean",
+          "description": "Whether the project also appears under the Branding filter."
+        },
+        "role": {
+          "type": "string",
+          "description": "Designer role for this project.",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "deliverables": {
+          "type": "string",
+          "description": "Key deliverables produced for the client.",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "timeline": {
+          "type": "string",
+          "description": "Completion timeframe (e.g., 2 Weeks).",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "description": {
+          "type": "string",
+          "description": "Overview narrative shown in the case study modal.",
+          "minLength": 1,
+          "maxLength": 1000
+        },
+        "challenge": {
+          "type": "string",
+          "description": "Design challenge summary shown in the case study modal.",
+          "minLength": 1,
+          "maxLength": 1000
+        },
+        "solution": {
+          "type": "string",
+          "description": "Design strategy and solution summary shown in the case study modal.",
+          "minLength": 1,
+          "maxLength": 1000
+        },
+        "imageData": {
+          "type": "string",
+          "description": "Compressed base64 image data URL (image/webp, image/jpeg, or image/png) kept under Firestore document size limits.",
+          "minLength": 30,
+          "maxLength": 900000
+        },
+        "isPublished": {
+          "type": "boolean",
+          "description": "Controls whether the artwork is publicly visible in the portfolio."
+        },
+        "ownerId": {
+          "type": "string",
+          "description": "UID of the verified portfolio owner who uploaded this artwork.",
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the artwork was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the artwork was last updated."
+        }
+      },
+      "required": [
+        "title",
+        "client",
+        "category",
+        "tag",
+        "branding",
+        "role",
+        "deliverables",
+        "timeline",
+        "description",
+        "challenge",
+        "solution",
+        "imageData",
+        "isPublished",
+        "ownerId",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AdminUser": {
+      "title": "Admin User",
+      "description": "Marker document granting portfolio management privileges to a verified Firebase Auth UID.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the administrator.",
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when admin access was granted."
+        }
+      },
+      "required": ["uid", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/portfolioWorks/{workId}": {
+      "schema": { "$ref": "#/entities/PortfolioWork" },
+      "description": "Publicly readable uploaded portfolio designs; write/update/delete restricted to verified portfolio admins."
+    },
+    "/admins/{adminId}": {
+      "schema": { "$ref": "#/entities/AdminUser" },
+      "description": "Server-managed administrator UID registry; no client writes allowed."
+    }
+  }
+}
